@@ -54,6 +54,9 @@ class gaps_table extends \table_sql {
     /** @var \stdClass[][] Groups per user id, loaded for the rows on the current page. */
     protected $usergroups = [];
 
+    /** @var \stdClass The enrolled-users join pieces and the quiz id, kept for the question type / level breakdown. */
+    protected $enrolment;
+
     /** @var bool Whether the awaiting-marking column is shown. */
     public $showpending = false;
 
@@ -82,6 +85,8 @@ class gaps_table extends \table_sql {
         // The final step of each question attempt holds its final state.
         $aggregate = "SELECT qa.userid,
                              COUNT(DISTINCT qa.id) AS numattempts,
+                             MIN(qa.timefinish - qa.timestart) AS besttime,
+                             MAX(qa.id) AS lastattemptid,
                              " . $count(self::STATES_CORRECT, 'numcorrect') . ",
                              " . $count(self::STATES_PARTIAL, 'numpartial') . ",
                              " . $count(self::STATES_INCORRECT, 'numincorrect') . ",
@@ -105,6 +110,8 @@ class gaps_table extends \table_sql {
 
         $fields = "u.id, $namefields,
                    COALESCE(agg.numattempts, 0) AS numattempts,
+                   agg.besttime AS besttime,
+                   (lastqa.timefinish - lastqa.timestart) AS lasttime,
                    $answered AS numanswered,
                    COALESCE(agg.numcorrect, 0) AS numcorrect,
                    COALESCE(agg.numpartial, 0) AS numpartial,
@@ -116,7 +123,8 @@ class gaps_table extends \table_sql {
                    END AS numcompetency";
 
         $countfrom = "{user} u $enrolledjoins";
-        $from = "$countfrom LEFT JOIN ($aggregate) agg ON agg.userid = u.id";
+        $from = "$countfrom LEFT JOIN ($aggregate) agg ON agg.userid = u.id
+                 LEFT JOIN {quiz_attempts} lastqa ON lastqa.id = agg.lastattemptid";
         $where = trim($enrolledwhere) === '' ? '1 = 1' : $enrolledwhere;
 
         return [$fields, $from, $where, $countfrom];
@@ -132,9 +140,10 @@ class gaps_table extends \table_sql {
      * @param \context_module $context The quiz context.
      * @param int $currentgroup Group id, or 0 for all students.
      * @param \moodle_url $baseurl Page URL.
+     * @param bool $downloading Whether the table is being exported (adds the two time columns, in seconds).
      */
     public function __construct(string $uniqueid, \stdClass $quiz, $cm, $course,
-            \context_module $context, int $currentgroup, \moodle_url $baseurl) {
+            \context_module $context, int $currentgroup, \moodle_url $baseurl, bool $downloading = false) {
         global $DB;
         parent::__construct($uniqueid);
 
@@ -151,6 +160,8 @@ class gaps_table extends \table_sql {
             'gapsquiz' => $quiz->id,
             'gapsfinished' => \mod_quiz\quiz_attempt::FINISHED,
         ];
+        $this->enrolment = (object) ['joins' => $enrolled->joins, 'wheres' => $enrolled->wheres,
+            'params' => $enrolled->params, 'quizid' => $quiz->id];
         $this->set_sql($fields, $from, $where, $params);
         $this->basefields = $fields;
         $this->basefrom = $from;
@@ -189,6 +200,13 @@ class gaps_table extends \table_sql {
         $headers[] = get_string('notanswered', 'quiz_gaps');
         $columns[] = 'numcompetency';
         $headers[] = get_string('competency', 'quiz_gaps');
+        if ($downloading) {
+            // On screen the times sit under the competency bar; the export gets their own columns, in seconds.
+            $columns[] = 'besttime';
+            $headers[] = get_string('quickestseconds', 'quiz_gaps');
+            $columns[] = 'lasttime';
+            $headers[] = get_string('latestseconds', 'quiz_gaps');
+        }
 
         $this->define_columns($columns);
         $this->define_headers($headers);
@@ -271,6 +289,22 @@ class gaps_table extends \table_sql {
     }
 
     /**
+     * Final outcome counts per question for every student in the selected group (unpaged, ignoring the name filter).
+     * Used for the question type and level charts.
+     *
+     * @return \stdClass[] questionid, qtype and outcome counts.
+     */
+    public function get_breakdown_rows(): array {
+        global $DB;
+        $params = $this->enrolment->params + [
+            'gapsquiz' => $this->enrolment->quizid,
+            'gapsfinished' => \mod_quiz\quiz_attempt::FINISHED,
+        ];
+        return array_values($DB->get_records_sql(
+            breakdown::get_sql($this->enrolment->joins, $this->enrolment->wheres), $params));
+    }
+
+    /**
      * Competency column: correct answers as a percentage of ALL questions, where questions that were not answered
      * count as incorrect. Shown as a coloured bar. Uses the same rounding as the charts.
      *
@@ -283,7 +317,36 @@ class gaps_table extends \table_sql {
         if ($this->is_downloading()) {
             return $pct === null ? '' : $pct;
         }
-        return competency::bar($pct);
+        $times = '';
+        if ((int) $row->numattempts > 0 && $row->besttime !== null && $row->lasttime !== null) {
+            $line = function (string $label, $seconds): string {
+                return \html_writer::div(s(get_string($label, 'quiz_gaps')) . ' ' .
+                    \html_writer::tag('strong', s(pace::format_duration((int) $seconds))));
+            };
+            $times = \html_writer::div($line('quickest', $row->besttime) . $line('latest', $row->lasttime),
+                'gaps-times small text-muted');
+        }
+        return competency::bar($pct) . $times;
+    }
+
+    /**
+     * Export only: quickest attempt, in seconds.
+     *
+     * @param \stdClass $row Row.
+     * @return int|string
+     */
+    public function col_besttime($row) {
+        return $row->besttime === null ? '' : max(0, (int) $row->besttime);
+    }
+
+    /**
+     * Export only: most recent attempt, in seconds.
+     *
+     * @param \stdClass $row Row.
+     * @return int|string
+     */
+    public function col_lasttime($row) {
+        return $row->lasttime === null ? '' : max(0, (int) $row->lasttime);
     }
 
     /**

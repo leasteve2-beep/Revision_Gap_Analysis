@@ -94,3 +94,10 @@ tr.gaps-breakout > td { padding: 0.75rem 1rem 1rem 2.5rem; border-top: 0; box-sh
 .gaps-attempts-table td.gaps-competency-col { min-width: 12rem; }
 .gaps-attempts-table .gaps-correct, .gaps-attempts-table .gaps-partial,
 .gaps-attempts-table .gaps-incorrect, .gaps-attempts-table .gaps-notanswered, .gaps-attempts-table .gaps-pending { white-space: nowrap; }
+
+/* v0.6.0: times under the competency bar and flags in the break-out. */
+.gaps-times { margin-top: 0.25rem; line-height: 1.35; }
+.gaps-flag { margin-left: 0.4rem; cursor: help; font-weight: 700; }
+.gaps-flag.gaps-rushed { color: #e07b00; }
+.gaps-flag.gaps-retry { color: #6a1b9a; }
+.gaps-pace-key { max-width: 60rem; }
