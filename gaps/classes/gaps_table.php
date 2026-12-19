@@ -289,6 +289,15 @@ class gaps_table extends \table_sql {
     }
 
     /**
+     * The students' enrolment SQL pieces and the quiz id, for the skipped-questions tab.
+     *
+     * @return \stdClass joins, wheres, params, quizid.
+     */
+    public function get_enrolment(): \stdClass {
+        return $this->enrolment;
+    }
+
+    /**
      * Final outcome counts per question for every student in the selected group (unpaged, ignoring the name filter).
      * Used for the question type and level charts.
      *
