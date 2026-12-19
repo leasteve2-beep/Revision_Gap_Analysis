@@ -215,6 +215,50 @@ const drawBars = (cfg) => {
 };
 
 /**
+ * Horizontal bars of a single rate: the percentage of questions left blank in each position or question type.
+ *
+ * @param {Object} cfg Data prepared by quiz_gaps\skipped::rate_config().
+ */
+const drawRates = (cfg) => {
+    const canvas = document.getElementById(cfg.canvasid);
+    if (!canvas) {
+        return;
+    }
+    new Chart(canvas, {
+        type: 'bar',
+        data: {
+            labels: cfg.names,
+            datasets: [{label: cfg.axislabel, data: cfg.values, tips: cfg.tips, backgroundColor: cfg.color, borderColor: BORDER, borderWidth: 1}],
+        },
+        options: {
+            indexAxis: 'y',
+            responsive: true,
+            maintainAspectRatio: false,
+            interaction: {mode: 'nearest', intersect: true},
+            scales: {
+                x: {
+                    min: 0,
+                    // A small rate should look small: the axis runs to at least 10% but not always to 100%.
+                    suggestedMax: 10,
+                    ticks: {callback: (value) => value + '%'},
+                    title: {display: true, text: cfg.axislabel},
+                },
+                y: {grid: {display: false}, ticks: {autoSkip: false, callback: (value) => shorten(cfg.names[value])}},
+            },
+            plugins: {
+                legend: {display: false},
+                tooltip: {
+                    callbacks: {
+                        title: (items) => cfg.names[items[0].dataIndex],
+                        label: (ctx) => ctx.dataset.tips[ctx.dataIndex],
+                    },
+                },
+            },
+        },
+    });
+};
+
+/**
  * Draw the charts on the page.
  *
  * @param {Object} config Data prepared by quiz_gaps\charts::render(): a pie entry and, when there is room, a column entry.
@@ -227,4 +271,5 @@ export const init = (config) => {
         drawColumns(config.column);
     }
     (config.bars || []).forEach(drawBars);
+    (config.rates || []).forEach(drawRates);
 };

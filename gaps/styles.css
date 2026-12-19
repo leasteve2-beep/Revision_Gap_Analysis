@@ -101,3 +101,8 @@ tr.gaps-breakout > td { padding: 0.75rem 1rem 1rem 2.5rem; border-top: 0; box-sh
 .gaps-flag.gaps-rushed { color: #e07b00; }
 .gaps-flag.gaps-retry { color: #6a1b9a; }
 .gaps-pace-key { max-width: 60rem; }
+
+/* v0.7.0: tabs and the skipped-questions tab. */
+.gaps-insights ul { padding-left: 1.25rem; }
+.gaps-skipped-table { width: auto; min-width: 50%; }
+.gaps-badge { font-size: 0.9em; padding: 0.3em 0.6em; border-radius: 0.5rem; }

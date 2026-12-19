@@ -30,6 +30,8 @@ use quiz_gaps\bands;
 use quiz_gaps\breakdown;
 use quiz_gaps\charts;
 use quiz_gaps\gaps_table;
+use quiz_gaps\pace;
+use quiz_gaps\skipped;
 
 /**
  * The report class, loaded by mod/quiz/report.php.
@@ -47,13 +49,17 @@ class quiz_gaps_report extends report_base {
      * @param stdClass $course The course we are in.
      */
     public function display($quiz, $cm, $course) {
-        global $OUTPUT, $PAGE;
+        global $DB, $OUTPUT, $PAGE;
 
         $this->context = context_module::instance($cm->id);
         require_capability('mod/quiz:viewreports', $this->context);
 
         $currentgroup = $this->get_selected_group($cm, $course);
+        $tab = optional_param('tab', 'answered', PARAM_ALPHA) === 'skipped' ? 'skipped' : 'answered';
         $selectorurl = new moodle_url('/mod/quiz/report.php', ['id' => $cm->id, 'mode' => 'gaps']);
+        if ($tab === 'skipped') {
+            $selectorurl->param('tab', 'skipped');
+        }
         $baseurl = new moodle_url($selectorurl);
         if ($currentgroup > 0) {
             $baseurl->param('group', $currentgroup);
@@ -64,10 +70,10 @@ class quiz_gaps_report extends report_base {
 
         $download = optional_param('download', '', PARAM_ALPHA);
         $table = new gaps_table('quiz-gaps-report', $quiz, $cm, $course, $this->context,
-                max($currentgroup, 0), $baseurl, $download !== '' && $canshow);
+                max($currentgroup, 0), $baseurl, $download !== '' && $canshow && $tab === 'answered');
 
         // Export: output the file only, with no page around it. This ends the request.
-        if ($download && $canshow) {
+        if ($download && $canshow && $tab === 'answered') {
             $filename = clean_filename(format_string($quiz->name, true) . '-' . get_string('gaps', 'quiz_gaps'));
             $table->is_downloading($download, $filename, get_string('gaps', 'quiz_gaps'));
             $table->out(0, false);
@@ -82,6 +88,12 @@ class quiz_gaps_report extends report_base {
         }
         if ($currentgroup == self::NO_GROUPS_ALLOWED) {
             echo $OUTPUT->notification(get_string('notingroup'));
+            return;
+        }
+
+        echo $this->tabs($cm->id, $currentgroup, $tab);
+        if ($tab === 'skipped') {
+            echo $this->skipped_tab($quiz, $table);
             return;
         }
 
@@ -100,6 +112,59 @@ class quiz_gaps_report extends report_base {
         echo $this->legend();
         $pending = $table->showpending ? get_string('footnote_pending', 'quiz_gaps') : '';
         echo html_writer::tag('p', get_string('footnote', 'quiz_gaps', $pending), ['class' => 'text-muted small mt-2']);
+    }
+
+    /**
+     * The two tabs. Plain links (each tab is its own page load), so each loads only its own data and charts are never
+     * drawn inside a hidden tab.
+     *
+     * @param int $cmid Course module id.
+     * @param int $currentgroup Selected group.
+     * @param string $tab Current tab: answered or skipped.
+     * @return string HTML.
+     */
+    protected function tabs(int $cmid, int $currentgroup, string $tab): string {
+        $items = '';
+        foreach (['answered' => 'tabanswered', 'skipped' => 'tabskipped'] as $key => $string) {
+            $url = new moodle_url('/mod/quiz/report.php', ['id' => $cmid, 'mode' => 'gaps']);
+            if ($key === 'skipped') {
+                $url->param('tab', 'skipped');
+            }
+            if ($currentgroup > 0) {
+                $url->param('group', $currentgroup);
+            }
+            $active = $key === $tab;
+            $items .= html_writer::tag('li',
+                html_writer::link($url, get_string($string, 'quiz_gaps'),
+                    ['class' => 'nav-link' . ($active ? ' active' : ''), 'aria-current' => $active ? 'page' : null]),
+                ['class' => 'nav-item']);
+        }
+        return html_writer::tag('ul', $items, ['class' => 'nav nav-tabs mb-3 gaps-tabs']);
+    }
+
+    /**
+     * The skipped questions tab.
+     *
+     * @param stdClass $quiz The quiz.
+     * @param gaps_table $table The table, which knows which students are shown.
+     * @return string HTML.
+     */
+    protected function skipped_tab($quiz, gaps_table $table): string {
+        global $DB;
+        $enrolment = $table->get_enrolment();
+        $params = $enrolment->params + ['gapsquiz' => $quiz->id, 'gapsfinished' => \mod_quiz\quiz_attempt::FINISHED];
+
+        // Rows are not unique on their first column, so read them with a recordset.
+        $positionrows = [];
+        $recordset = $DB->get_recordset_sql(skipped::get_sql_positions($enrolment->joins, $enrolment->wheres), $params);
+        foreach ($recordset as $record) {
+            $positionrows[] = $record;
+        }
+        $recordset->close();
+        $attemptrows = array_values($DB->get_records_sql(skipped::get_sql_attempts($enrolment->joins, $enrolment->wheres), $params));
+        $questionrows = array_values($DB->get_records_sql(skipped::get_sql_questions($enrolment->joins, $enrolment->wheres), $params));
+
+        return skipped::render($positionrows, $attemptrows, $questionrows, pace::load_quiz_stats((int) $quiz->id));
     }
 
     /**
