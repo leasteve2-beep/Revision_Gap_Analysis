@@ -186,7 +186,7 @@ class charts {
      * @param int $percent Whole-number percentage.
      * @return string
      */
-    protected static function tip(string $label, int $count, int $percent): string {
+    public static function tip(string $label, int $count, int $percent): string {
         return $label . ': ' . percentages::format($count, $percent);
     }
 
@@ -255,7 +255,7 @@ class charts {
      * @param string $table Table HTML.
      * @return string
      */
-    protected static function details(string $table): string {
+    public static function details(string $table): string {
         return \html_writer::tag('details',
             \html_writer::tag('summary', get_string('showchartdata', 'quiz_gaps'), ['class' => 'gaps-chart-summary']) . $table,
             ['class' => 'gaps-chart-data mt-2']);

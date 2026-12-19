@@ -50,5 +50,6 @@ function quiz_gaps_output_fragment_attempts(array $args): string {
     $user = $DB->get_record('user', ['id' => $userid, 'deleted' => 0], $fields, MUST_EXIST);
 
     [$rows, $total] = \quiz_gaps\attempts::load((int) $cm->instance, $userid);
-    return \quiz_gaps\attempts::render($rows, $total, s(fullname($user)));
+    $stats = \quiz_gaps\pace::load_quiz_stats((int) $cm->instance);
+    return \quiz_gaps\attempts::render($rows, $total, s(fullname($user)), $stats);
 }

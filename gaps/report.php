@@ -27,6 +27,7 @@ defined('MOODLE_INTERNAL') || die();
 
 use mod_quiz\local\reports\report_base;
 use quiz_gaps\bands;
+use quiz_gaps\breakdown;
 use quiz_gaps\charts;
 use quiz_gaps\gaps_table;
 
@@ -61,11 +62,11 @@ class quiz_gaps_report extends report_base {
         $hasquestions = quiz_has_questions($quiz->id);
         $canshow = $hasquestions && $currentgroup != self::NO_GROUPS_ALLOWED;
 
+        $download = optional_param('download', '', PARAM_ALPHA);
         $table = new gaps_table('quiz-gaps-report', $quiz, $cm, $course, $this->context,
-                max($currentgroup, 0), $baseurl);
+                max($currentgroup, 0), $baseurl, $download !== '' && $canshow);
 
         // Export: output the file only, with no page around it. This ends the request.
-        $download = optional_param('download', '', PARAM_ALPHA);
         if ($download && $canshow) {
             $filename = clean_filename(format_string($quiz->name, true) . '-' . get_string('gaps', 'quiz_gaps'));
             $table->is_downloading($download, $filename, get_string('gaps', 'quiz_gaps'));
@@ -86,6 +87,8 @@ class quiz_gaps_report extends report_base {
 
         // Charts first: they cover every student in the selected group, whatever page or name filter the table is on.
         echo charts::render($table->get_all_rows(), $table->showpending);
+
+        echo breakdown::render($table->get_breakdown_rows(), $table->showpending);
 
         $PAGE->requires->js_call_amd('quiz_gaps/attempts', 'init', [[
             'contextid' => $this->context->id,

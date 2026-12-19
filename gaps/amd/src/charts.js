@@ -159,6 +159,62 @@ const drawColumns = (cfg) => {
 };
 
 /**
+ * Horizontal stacked bars: one bar per question type or level, each outcome as a percentage of that bar's questions.
+ *
+ * @param {Object} cfg Data prepared by quiz_gaps\breakdown::bar_config().
+ */
+const drawBars = (cfg) => {
+    const canvas = document.getElementById(cfg.canvasid);
+    if (!canvas) {
+        return;
+    }
+    new Chart(canvas, {
+        type: 'bar',
+        data: {
+            labels: cfg.names,
+            datasets: cfg.series.map((series) => ({
+                label: series.label,
+                data: series.percents,
+                tips: series.tips,
+                backgroundColor: series.color,
+                borderColor: BORDER,
+                borderWidth: 1,
+            })),
+        },
+        options: {
+            indexAxis: 'y',
+            responsive: true,
+            maintainAspectRatio: false,
+            interaction: {mode: 'nearest', intersect: true},
+            scales: {
+                x: {
+                    stacked: true,
+                    min: 0,
+                    max: 100,
+                    ticks: {stepSize: 20, callback: (value) => value + '%'},
+                    title: {display: true, text: cfg.axislabel},
+                },
+                y: {
+                    stacked: true,
+                    grid: {display: false},
+                    ticks: {autoSkip: false, callback: (value) => shorten(cfg.names[value])},
+                },
+            },
+            plugins: {
+                legend: {position: 'bottom'},
+                tooltip: {
+                    callbacks: {
+                        title: (items) => cfg.titles[items[0].dataIndex],
+                        label: (ctx) => ctx.dataset.tips[ctx.dataIndex],
+                        footer: (items) => cfg.footers[items[0].dataIndex] || [],
+                    },
+                },
+            },
+        },
+    });
+};
+
+/**
  * Draw the charts on the page.
  *
  * @param {Object} config Data prepared by quiz_gaps\charts::render(): a pie entry and, when there is room, a column entry.
@@ -170,4 +226,5 @@ export const init = (config) => {
     if (config.column) {
         drawColumns(config.column);
     }
+    (config.bars || []).forEach(drawBars);
 };

@@ -42,7 +42,7 @@ class attempts {
         $count = function (array $states, string $alias): string {
             return "SUM(CASE WHEN qas.state IN ('" . implode("', '", $states) . "') THEN 1 ELSE 0 END) AS $alias";
         };
-        return "SELECT qa.id, qa.attempt, qa.timefinish,
+        return "SELECT qa.id, qa.attempt, qa.timestart, qa.timefinish,
                        " . $count(gaps_table::STATES_CORRECT, 'numcorrect') . ",
                        " . $count(gaps_table::STATES_PARTIAL, 'numpartial') . ",
                        " . $count(gaps_table::STATES_INCORRECT, 'numincorrect') . ",
@@ -55,12 +55,13 @@ class attempts {
                                                FROM {question_attempt_steps} qas2
                                               WHERE qas2.questionattemptid = qna.id)
                  WHERE qa.quiz = :gapsquiz AND qa.userid = :gapsuser AND qa.state = :gapsfinished AND qa.preview = 0
-              GROUP BY qa.id, qa.attempt, qa.timefinish
+              GROUP BY qa.id, qa.attempt, qa.timestart, qa.timefinish
               ORDER BY qa.timefinish DESC, qa.id DESC";
     }
 
     /**
-     * The latest submitted attempts of a student, newest first.
+     * The latest submitted attempts of a student, newest first. One extra, older attempt is loaded (LIMIT + 1) so
+     * that the last row shown can still be checked for a quick retry; render() does not show it.
      *
      * @param int $quizid Quiz id.
      * @param int $userid User id.
@@ -69,7 +70,7 @@ class attempts {
     public static function load(int $quizid, int $userid): array {
         global $DB;
         $params = ['gapsquiz' => $quizid, 'gapsuser' => $userid, 'gapsfinished' => \mod_quiz\quiz_attempt::FINISHED];
-        $rows = $DB->get_records_sql(self::get_sql(), $params, 0, self::LIMIT);
+        $rows = $DB->get_records_sql(self::get_sql(), $params, 0, self::LIMIT + 1);
         $total = $DB->count_records('quiz_attempts',
             ['quiz' => $quizid, 'userid' => $userid, 'state' => \mod_quiz\quiz_attempt::FINISHED, 'preview' => 0]);
         return [array_values($rows), $total];
@@ -102,14 +103,17 @@ class attempts {
      * @param \stdClass[] $rows Rows from load(), newest first.
      * @param int $total Number of submitted attempts the student has.
      * @param string $name The student's full name (already safe to print).
+     * @param array $stats Quiz-wide pace statistics from pace::load_quiz_stats().
      * @return string HTML.
      */
-    public static function render(array $rows, int $total, string $name): string {
+    public static function render(array $rows, int $total, string $name, array $stats): string {
         if (!$rows) {
             return \html_writer::tag('p', s(get_string('noattemptsfound', 'quiz_gaps')), ['class' => 'text-muted mb-0']);
         }
+        // Newest first. The row after the last one shown is only there to judge the last row's retry flag.
+        $shown = array_slice($rows, 0, self::LIMIT);
         $showpending = false;
-        foreach ($rows as $row) {
+        foreach ($shown as $row) {
             if ((int) $row->numpending > 0) {
                 $showpending = true;
             }
@@ -120,6 +124,7 @@ class attempts {
         $columns = [
             ['attemptno', ''],
             ['submitted', ''],
+            ['timetaken', ''],
             ['questionsanswered', $right],
             ['correct', "$right gaps-correct"],
             ['partiallycorrect', "$right gaps-partial"],
@@ -135,7 +140,7 @@ class attempts {
         }
 
         $body = '';
-        foreach ($rows as $row) {
+        foreach ($shown as $index => $row) {
             $correct = (int) $row->numcorrect;
             $partial = (int) $row->numpartial;
             $incorrect = (int) $row->numincorrect;
@@ -143,9 +148,23 @@ class attempts {
             $notanswered = (int) $row->numnotanswered;
             $pct = percentages::competency($correct, $partial, $incorrect, $pending, $notanswered);
 
+            $duration = max(0, (int) $row->timefinish - (int) $row->timestart);
+            $baseline = pace::baseline((int) $stats['count'], $stats['median'], $correct + $partial + $incorrect + $pending + $notanswered);
+            $flags = '';
+            if (pace::is_rushed($duration, $baseline, $pct)) {
+                $flags .= self::flag('gaps-rushed', '⚡', get_string('rushedtip', 'quiz_gaps', self::pace_numbers()));
+            }
+            $previous = $rows[$index + 1] ?? null;
+            $previouspct = $previous ? percentages::competency((int) $previous->numcorrect, (int) $previous->numpartial,
+                (int) $previous->numincorrect, (int) $previous->numpending, (int) $previous->numnotanswered) : null;
+            if ($previous && pace::is_quick_retry((int) $previous->timefinish, $previouspct, (int) $row->timestart)) {
+                $flags .= self::flag('gaps-retry', '↻', get_string('retrytip', 'quiz_gaps', self::pace_numbers()));
+            }
+
             $cells = \html_writer::tag('td', (string) (int) $row->attempt) .
                 \html_writer::tag('td', s(userdate($row->timefinish, get_string('strftimedatetimeshort', 'langconfig'))),
                     ['class' => 'text-nowrap']) .
+                \html_writer::tag('td', s(pace::format_duration($duration)) . $flags, ['class' => 'text-nowrap gaps-timetaken']) .
                 \html_writer::tag('td', (string) ($correct + $partial + $incorrect + $pending), ['class' => $right]) .
                 \html_writer::tag('td', (string) $correct, ['class' => "$right gaps-correct"]) .
                 \html_writer::tag('td', (string) $partial, ['class' => "$right gaps-partial"]) .
@@ -163,11 +182,55 @@ class attempts {
             \html_writer::tag('thead', \html_writer::tag('tr', $head)) .
             \html_writer::tag('tbody', $body),
             ['class' => 'table table-sm generaltable gaps-attempts-table mb-1']);
-        if ($total > count($rows)) {
+        if ($total > count($shown)) {
             $out .= \html_writer::tag('p',
-                s(get_string('attemptslimit', 'quiz_gaps', (object) ['shown' => count($rows), 'total' => $total])),
-                ['class' => 'text-muted small mb-0']);
+                s(get_string('attemptslimit', 'quiz_gaps', (object) ['shown' => count($shown), 'total' => $total])),
+                ['class' => 'text-muted small mb-1']);
         }
-        return $out;
+        return $out . self::key($stats);
+    }
+
+    /**
+     * Numbers used in the flag explanations.
+     *
+     * @return \stdClass
+     */
+    protected static function pace_numbers(): \stdClass {
+        return (object) ['time' => (int) round(pace::RUSH_FRACTION * 100), 'percent' => pace::RUSH_BELOW_PERCENT,
+            'seconds' => pace::RETRY_SECONDS];
+    }
+
+    /**
+     * A small flag symbol with its explanation as a tooltip and for screen readers.
+     *
+     * @param string $class CSS class.
+     * @param string $symbol Visible symbol.
+     * @param string $text Explanation.
+     * @return string
+     */
+    protected static function flag(string $class, string $symbol, string $text): string {
+        return \html_writer::tag('span',
+            \html_writer::tag('span', $symbol, ['aria-hidden' => 'true']) . \html_writer::tag('span', s($text), ['class' => 'accesshide']),
+            ['class' => 'gaps-flag ' . $class, 'title' => $text]);
+    }
+
+    /**
+     * The key under the break-out table: what the symbols mean and what "usual time" is for this quiz.
+     *
+     * @param array $stats Quiz-wide pace statistics.
+     * @return string HTML.
+     */
+    protected static function key(array $stats): string {
+        $numbers = self::pace_numbers();
+        if ($stats['count'] >= pace::MIN_ATTEMPTS && $stats['median'] !== null) {
+            $usual = get_string('usualmedian', 'quiz_gaps', (object) [
+                'time' => pace::format_duration((int) round($stats['median'])), 'count' => $stats['count']]);
+        } else {
+            $usual = get_string('usualfallback', 'quiz_gaps', (object) [
+                'seconds' => pace::FALLBACK_SECONDS_PER_QUESTION, 'min' => pace::MIN_ATTEMPTS, 'count' => $stats['count']]);
+        }
+        return \html_writer::tag('p',
+            s('⚡ ' . get_string('rushedtip', 'quiz_gaps', $numbers) . '  ↻ ' . get_string('retrytip', 'quiz_gaps', $numbers) .
+                '  ' . $usual . ' ' . get_string('timenote', 'quiz_gaps')), ['class' => 'text-muted small mb-0 gaps-pace-key']);
     }
 }
